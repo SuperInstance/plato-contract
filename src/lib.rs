@@ -68,7 +68,6 @@ pub fn verify(contract: &Contract, delivered: &str) -> VerificationResult {
     let threshold = contract.terms.quality_threshold;
 
     let patterns: Vec<&str> = spec.lines().filter(|l| !l.trim().is_empty()).collect();
-    let mut score = 1.0_f64;
     let mut issues: Vec<String> = Vec::new();
 
     if patterns.is_empty() {
@@ -83,10 +82,12 @@ pub fn verify(contract: &Contract, delivered: &str) -> VerificationResult {
     for pat in &patterns {
         let found = if pat.contains('%') {
             let regex_pat = pat.replace('%', ".*");
-            delivered.lines().any(|line| line.contains(&regex_pat.replace(".*", "")) || {
-                // Simple wildcard: check if the non-wildcard fragments all appear
-                let fragments: Vec<&str> = pat.split('%').filter(|f| !f.is_empty()).collect();
-                fragments.iter().all(|f| delivered.contains(f))
+            delivered.lines().any(|line| {
+                line.contains(&regex_pat.replace(".*", "")) || {
+                    // Simple wildcard: check if the non-wildcard fragments all appear
+                    let fragments: Vec<&str> = pat.split('%').filter(|f| !f.is_empty()).collect();
+                    fragments.iter().all(|f| delivered.contains(f))
+                }
             })
         } else {
             delivered.contains(pat)
@@ -98,7 +99,7 @@ pub fn verify(contract: &Contract, delivered: &str) -> VerificationResult {
         }
     }
 
-    score = matched as f64 / patterns.len() as f64;
+    let score = matched as f64 / patterns.len() as f64;
     let passes = score >= threshold;
 
     if !passes {
@@ -128,6 +129,12 @@ pub struct ContractNegotiation {
     next_id: u64,
 }
 
+impl Default for ContractNegotiation {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ContractNegotiation {
     pub fn new() -> Self {
         ContractNegotiation {
@@ -154,6 +161,14 @@ impl ContractNegotiation {
             },
         );
         id
+    }
+
+    /// Human-readable provenance of a pending offer: which OfferId and
+    /// which side proposed it. Keeps the id/proposer fields meaningful.
+    pub fn describe_offer(&self, offer_id: &OfferId) -> Option<String> {
+        self.pending
+            .get(offer_id)
+            .map(|o| format!("offer {} from {}", o.id.0, o.proposer))
     }
 
     /// Counter an existing offer with modified terms. Returns a new OfferId.
@@ -207,6 +222,12 @@ pub struct ContractRegistry {
     next_id: u64,
 }
 
+impl Default for ContractRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ContractRegistry {
     pub fn new() -> Self {
         ContractRegistry {
@@ -234,8 +255,7 @@ impl ContractRegistry {
         self.contracts
             .values()
             .filter(|c| {
-                (c.provider == agent || c.consumer == agent)
-                    && c.status == ContractStatus::Active
+                (c.provider == agent || c.consumer == agent) && c.status == ContractStatus::Active
             })
             .collect()
     }
@@ -410,5 +430,14 @@ mod tests {
 
         let alice = reg.active_for("alice");
         assert_eq!(alice.len(), 3);
+    }
+
+    #[test]
+    fn test_describe_offer_keeps_provenance() {
+        let mut neg = ContractNegotiation::new();
+        let id = neg.offer(Contract::new("alice", "bob", sample_terms()));
+        let desc = neg.describe_offer(&id).expect("offer is pending");
+        assert!(desc.contains(&id.0));
+        assert!(desc.contains("provider"));
     }
 }
